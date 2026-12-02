@@ -6,11 +6,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -18,6 +20,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.firebase.database.ValueEventListener;
@@ -33,9 +36,10 @@ public class MainActivity extends AppCompatActivity {
     private FirebaseManager fbManager;
     private ValueEventListener firebaseGameListener;
 
-    private Button btnClear, btnname;
-    private ImageView delete_all, btnSwitchTeam;
+    private View btnClear, btnname, btnSwitchTeam, delete_all, btnClaimScorekeeper;
     private TextView tvHeaderTitle, tvTeamInfo;
+    private TextView tvScorekeeperStatus;
+    private SwipeRefreshLayout swipeRefreshLayout;
 
     private ArrayList<ItemModel> list = new ArrayList<>();
     private List<String> currentTeamPlayers = new ArrayList<>();
@@ -49,6 +53,9 @@ public class MainActivity extends AppCompatActivity {
     private boolean activeDialogIsTrashMode = false;
     private String currentDealerName = "";
     private AlertDialog winnerDialog = null;
+
+    private String activeScorekeeperUid = "";
+    private String activeScorekeeperName = "";
 
     public static boolean isPlayerOut(ItemModel player) {
         if (player == null) return false;
@@ -73,6 +80,10 @@ public class MainActivity extends AppCompatActivity {
         tvTeamInfo = findViewById(R.id.tvTeamInfo);
         btnSwitchTeam = findViewById(R.id.btnSwitchTeam);
 
+        tvScorekeeperStatus = findViewById(R.id.tvScorekeeperStatus);
+        btnClaimScorekeeper = findViewById(R.id.btnClaimScorekeeper);
+
+        swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
         item_recycler = findViewById(R.id.item_recycler);
         rvGameHistory = findViewById(R.id.rvGameHistory);
         rvStatistics = findViewById(R.id.rvStatistics);
@@ -93,11 +104,34 @@ public class MainActivity extends AppCompatActivity {
 
         btnSwitchTeam.setOnClickListener(v -> showTeamManagerDialog());
 
+        if (swipeRefreshLayout != null) {
+            swipeRefreshLayout.setOnRefreshListener(() -> {
+                String teamCode = fbManager.getCurrentTeamCode();
+                fbManager.forceSyncNetwork(teamCode, () -> {
+                    if (swipeRefreshLayout != null) {
+                        swipeRefreshLayout.setRefreshing(false);
+                    }
+                    Toast.makeText(this, "✅ Маълумотлар янгиланди!", Toast.LENGTH_SHORT).show();
+                });
+                loadActiveTeamState();
+            });
+        }
+
         tvTeamInfo.setOnClickListener(v -> shareOrCopyTeamCode());
+
+        btnClaimScorekeeper.setOnClickListener(v -> claimScorekeeperRole());
 
         btnClear.setOnClickListener(v -> processRoundCalculation());
 
-        btnname.setOnClickListener(v -> showAddCustomPlayerDialog());
+        btnname.setOnClickListener(v -> {
+            String myUid = fbManager.getCurrentUserId();
+            boolean isScorekeeper = activeScorekeeperUid.isEmpty() || activeScorekeeperUid.equals(myUid);
+            if (!isScorekeeper) {
+                Toast.makeText(this, "✍️ Фақат Ҳисобчи (" + activeScorekeeperName + ") ўйинчиларни танлаши ва қўшиши мумкин! Ҳисобчиликни олиш учун юқоридаги тугмани босинг.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            showAddCustomPlayerDialog();
+        });
 
         delete_all.setOnClickListener(v -> {
             new AlertDialog.Builder(this)
@@ -118,6 +152,34 @@ public class MainActivity extends AppCompatActivity {
         });
 
         loadActiveTeamState();
+    }
+
+    private void claimScorekeeperRole() {
+        String teamCode = fbManager.getCurrentTeamCode();
+        String myName = fbManager.getUserName();
+        if (!teamCode.isEmpty()) {
+            fbManager.setScorekeeper(teamCode, myName);
+        } else {
+            activeScorekeeperUid = fbManager.getCurrentUserId();
+            activeScorekeeperName = myName;
+            updateScorekeeperUI();
+        }
+        Toast.makeText(this, "✍️ Сиз Ҳисобчи бўлдингиз!", Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateScorekeeperUI() {
+        String myUid = fbManager.getCurrentUserId();
+        boolean isMe = activeScorekeeperUid.isEmpty() || activeScorekeeperUid.equals(myUid);
+
+        if (isMe) {
+            tvScorekeeperStatus.setText("✍️ Сиз Ҳисобчисиз");
+            tvScorekeeperStatus.setTextColor(Color.parseColor("#E3F2FD"));
+            btnClaimScorekeeper.setVisibility(View.GONE);
+        } else {
+            tvScorekeeperStatus.setText("👁️ " + activeScorekeeperName + " Ҳисобчи");
+            tvScorekeeperStatus.setTextColor(Color.parseColor("#FFECB3"));
+            btnClaimScorekeeper.setVisibility(View.VISIBLE);
+        }
     }
 
     private void shareOrCopyTeamCode() {
@@ -151,14 +213,133 @@ public class MainActivity extends AppCompatActivity {
         View layoutHisob = findViewById(R.id.layout_hisob);
         View layoutHistory = findViewById(R.id.layout_history);
         View layoutStat = findViewById(R.id.layout_stat);
+        View headerActionsContainer = findViewById(R.id.header_actions_container);
+        View headerStatActionsContainer = findViewById(R.id.header_stat_actions_container);
+        View btnHeaderTrash = findViewById(R.id.btnHeaderTrash);
+        TextView tvHeaderTrashText = findViewById(R.id.tvHeaderTrashText);
 
-        Button btnStatActive = findViewById(R.id.btnStatActive);
-        Button btnStatTrash = findViewById(R.id.btnStatTrash);
+        EditText etHistorySearch = findViewById(R.id.etHistorySearch);
+        Button btnHistFilterToday = findViewById(R.id.btnHistFilterToday);
+        Button btnHistFilterMonth = findViewById(R.id.btnHistFilterMonth);
+        Button btnHistFilterAll = findViewById(R.id.btnHistFilterAll);
 
-        View.OnClickListener updateStatsListener = v -> {
-            boolean trash = (v != null && v.getId() == R.id.btnStatTrash);
-            btnStatActive.setTextColor(Color.parseColor(trash ? "#757575" : "#1976D2"));
-            btnStatTrash.setTextColor(Color.parseColor(trash ? "#1976D2" : "#757575"));
+        Button btnHistPrevPage = findViewById(R.id.btnHistPrevPage);
+        LinearLayout layoutHistPageNumbers = findViewById(R.id.layoutHistPageNumbers);
+        Button btnHistNextPage = findViewById(R.id.btnHistNextPage);
+
+        final String[] currentTimeFilter = {"today"};
+        final boolean[] isTrashMode = {false};
+
+        Runnable applyHistoryFilter = () -> {
+            if (historyAdapter != null) {
+                String q = etHistorySearch != null ? etHistorySearch.getText().toString() : "";
+                historyAdapter.filter(q, currentTimeFilter[0]);
+            }
+        };
+
+        Runnable updatePageNumbers = () -> {
+            if (layoutHistPageNumbers == null || historyAdapter == null) return;
+            layoutHistPageNumbers.removeAllViews();
+
+            int cur = historyAdapter.getCurrentPage();
+            int total = historyAdapter.getTotalPages();
+
+            for (int i = 1; i <= total; i++) {
+                final int pageNum = i;
+                Button pageBtn = new Button(MainActivity.this);
+                pageBtn.setText(String.valueOf(pageNum));
+                pageBtn.setTextSize(12);
+                pageBtn.setMinWidth(0);
+                pageBtn.setMinHeight(0);
+                pageBtn.setPadding(0, 0, 0, 0);
+
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                        (int) (36 * getResources().getDisplayMetrics().density),
+                        (int) (34 * getResources().getDisplayMetrics().density)
+                );
+                params.setMargins(4, 0, 4, 0);
+                pageBtn.setLayoutParams(params);
+
+                if (pageNum == cur) {
+                    pageBtn.setBackgroundColor(Color.parseColor("#1976D2"));
+                    pageBtn.setTextColor(Color.WHITE);
+                } else {
+                    pageBtn.setBackgroundColor(Color.parseColor("#E0E0E0"));
+                    pageBtn.setTextColor(Color.parseColor("#333333"));
+                }
+
+                pageBtn.setOnClickListener(v -> {
+                    historyAdapter.setPage(pageNum);
+                });
+
+                layoutHistPageNumbers.addView(pageBtn);
+            }
+        };
+
+        if (btnHistPrevPage != null) {
+            btnHistPrevPage.setOnClickListener(v -> {
+                if (historyAdapter != null) {
+                    historyAdapter.prevPage();
+                }
+            });
+        }
+
+        if (btnHistNextPage != null) {
+            btnHistNextPage.setOnClickListener(v -> {
+                if (historyAdapter != null) {
+                    historyAdapter.nextPage();
+                }
+            });
+        }
+
+        if (etHistorySearch != null) {
+            etHistorySearch.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) { applyHistoryFilter.run(); }
+            });
+        }
+
+        if (btnHistFilterToday != null) {
+            btnHistFilterToday.setOnClickListener(v -> {
+                currentTimeFilter[0] = "today";
+                btnHistFilterToday.setTextColor(Color.parseColor("#1976D2"));
+                if (btnHistFilterMonth != null) btnHistFilterMonth.setTextColor(Color.parseColor("#757575"));
+                if (btnHistFilterAll != null) btnHistFilterAll.setTextColor(Color.parseColor("#757575"));
+                applyHistoryFilter.run();
+            });
+        }
+
+        if (btnHistFilterMonth != null) {
+            btnHistFilterMonth.setOnClickListener(v -> {
+                currentTimeFilter[0] = "month";
+                if (btnHistFilterToday != null) btnHistFilterToday.setTextColor(Color.parseColor("#757575"));
+                btnHistFilterMonth.setTextColor(Color.parseColor("#1976D2"));
+                if (btnHistFilterAll != null) btnHistFilterAll.setTextColor(Color.parseColor("#757575"));
+                applyHistoryFilter.run();
+            });
+        }
+
+        if (btnHistFilterAll != null) {
+            btnHistFilterAll.setOnClickListener(v -> {
+                currentTimeFilter[0] = "all";
+                if (btnHistFilterToday != null) btnHistFilterToday.setTextColor(Color.parseColor("#757575"));
+                if (btnHistFilterMonth != null) btnHistFilterMonth.setTextColor(Color.parseColor("#757575"));
+                btnHistFilterAll.setTextColor(Color.parseColor("#1976D2"));
+                applyHistoryFilter.run();
+            });
+        }
+
+        java.util.function.Consumer<Boolean> updateStatsView = (trash) -> {
+            isTrashMode[0] = trash;
+            if (tvHeaderTrashText != null) {
+                tvHeaderTrashText.setText(trash ? "Фаоллар" : "Корзинка");
+            }
+            if (trash) {
+                Toast.makeText(this, "🗑️ Корзинкадаги ўйинчилар статистикаси", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "👥 Фаол ўйинчилар статистикаси", Toast.LENGTH_SHORT).show();
+            }
 
             String teamCode = fbManager.getCurrentTeamCode();
             if (!teamCode.isEmpty()) {
@@ -175,14 +356,14 @@ public class MainActivity extends AppCompatActivity {
                         filtered.add(s);
                     }
                 }
-                filtered.sort((s1, s2) -> Integer.compare(s2.getWins(), s1.getWins()));
                 statAdapter = new StatAdapter(filtered);
                 rvStatistics.setAdapter(statAdapter);
             }
         };
 
-        btnStatActive.setOnClickListener(updateStatsListener);
-        btnStatTrash.setOnClickListener(updateStatsListener);
+        if (btnHeaderTrash != null) {
+            btnHeaderTrash.setOnClickListener(v -> updateStatsView.accept(!isTrashMode[0]));
+        }
 
         bottomNav.setOnItemSelectedListener(item -> {
             int itemId = item.getItemId();
@@ -192,32 +373,42 @@ public class MainActivity extends AppCompatActivity {
                 layoutHisob.setVisibility(View.VISIBLE);
                 layoutHistory.setVisibility(View.GONE);
                 layoutStat.setVisibility(View.GONE);
+                if (headerActionsContainer != null) headerActionsContainer.setVisibility(View.VISIBLE);
+                if (headerStatActionsContainer != null) headerStatActionsContainer.setVisibility(View.GONE);
                 tvHeaderTitle.setText("Карта 108");
                 return true;
             } else if (itemId == R.id.nav_history) {
                 layoutHisob.setVisibility(View.GONE);
                 layoutHistory.setVisibility(View.VISIBLE);
                 layoutStat.setVisibility(View.GONE);
+                if (headerActionsContainer != null) headerActionsContainer.setVisibility(View.GONE);
+                if (headerStatActionsContainer != null) headerStatActionsContainer.setVisibility(View.GONE);
                 tvHeaderTitle.setText("Ўйинлар Тарихи");
 
                 if (!teamCode.isEmpty()) {
                     fbManager.listenToTeamHistory(teamCode, historyList -> {
                         historyAdapter = new GameHistoryAdapter(historyList);
+                        historyAdapter.setOnPageChangeListener((cur, total) -> updatePageNumbers.run());
                         rvGameHistory.setAdapter(historyAdapter);
+                        applyHistoryFilter.run();
                     });
                 } else {
                     ArrayList<GameHistoryModel> historyList = dbSQL.getGameHistory();
                     historyAdapter = new GameHistoryAdapter(historyList);
+                    historyAdapter.setOnPageChangeListener((cur, total) -> updatePageNumbers.run());
                     rvGameHistory.setAdapter(historyAdapter);
+                    applyHistoryFilter.run();
                 }
                 return true;
             } else if (itemId == R.id.nav_stat) {
                 layoutHisob.setVisibility(View.GONE);
                 layoutHistory.setVisibility(View.GONE);
                 layoutStat.setVisibility(View.VISIBLE);
+                if (headerActionsContainer != null) headerActionsContainer.setVisibility(View.GONE);
+                if (headerStatActionsContainer != null) headerStatActionsContainer.setVisibility(View.VISIBLE);
                 tvHeaderTitle.setText("Ўйинчилар Статистикаси");
 
-                updateStatsListener.onClick(btnStatActive);
+                updateStatsView.accept(isTrashMode[0]);
                 return true;
             }
             return false;
@@ -240,6 +431,12 @@ public class MainActivity extends AppCompatActivity {
                 checkWinner((ArrayList<ItemModel>) activePlayers);
             });
 
+            fbManager.listenToScorekeeper(teamCode, (uid, name) -> {
+                activeScorekeeperUid = uid;
+                activeScorekeeperName = name;
+                updateScorekeeperUI();
+            });
+
             fbManager.listenToTeamPlayerList(teamCode, (activeList, trashList) -> {
                 currentTeamPlayers.clear();
                 currentTrashPlayers.clear();
@@ -253,6 +450,9 @@ public class MainActivity extends AppCompatActivity {
             });
         } else {
             tvTeamInfo.setText("👥 Оффлайн Режим (Маҳаллий ўйин)");
+            activeScorekeeperUid = fbManager.getCurrentUserId();
+            activeScorekeeperName = fbManager.getUserName();
+            updateScorekeeperUI();
             Refresh(dbSQL.readCourses());
             currentTeamPlayers.clear();
         }
@@ -370,6 +570,13 @@ public class MainActivity extends AppCompatActivity {
 
     private void processRoundCalculation() {
         String teamCode = fbManager.getCurrentTeamCode();
+        String myUid = fbManager.getCurrentUserId();
+
+        if (!activeScorekeeperUid.isEmpty() && !activeScorekeeperUid.equals(myUid)) {
+            Toast.makeText(this, "✍️ Ҳозирда Ҳисобчи: " + activeScorekeeperName + "! Ҳисобчиликни олиш учун юқоридаги тугмани босинг.", Toast.LENGTH_LONG).show();
+            return;
+        }
+
         Map<Integer, Integer> numberMap = adapter.collectAllNumbers();
 
         boolean anyInputEntered = false;
@@ -433,6 +640,11 @@ public class MainActivity extends AppCompatActivity {
         View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_team_manager, null);
         AlertDialog dialog = new AlertDialog.Builder(this).setView(dialogView).create();
 
+        View btnDialogClose = dialogView.findViewById(R.id.btnDialogClose);
+        if (btnDialogClose != null) {
+            btnDialogClose.setOnClickListener(v -> dialog.dismiss());
+        }
+
         EditText etUserName = dialogView.findViewById(R.id.etUserName);
         EditText etCreateTeamName = dialogView.findViewById(R.id.etCreateTeamName);
         Button btnCreateTeamSubmit = dialogView.findViewById(R.id.btnCreateTeamSubmit);
@@ -449,7 +661,7 @@ public class MainActivity extends AppCompatActivity {
         List<FirebaseManager.SavedTeamItem> savedTeams = fbManager.getSavedTeamsList();
         if (savedTeams != null && !savedTeams.isEmpty()) {
             layoutSavedTeamsContainer.setVisibility(View.VISIBLE);
-            rvSavedTeams.setLayoutManager(new LinearLayoutManager(this));
+            rvSavedTeams.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
 
             final SavedTeamAdapter[] savedAdapterHolder = new SavedTeamAdapter[1];
             savedAdapterHolder[0] = new SavedTeamAdapter(savedTeams, new SavedTeamAdapter.OnSavedTeamActionListener() {
@@ -462,14 +674,49 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 @Override
-                public void onRemove(String teamCode) {
-                    fbManager.removeTeamFromSavedList(teamCode);
-                    List<FirebaseManager.SavedTeamItem> updatedSaved = fbManager.getSavedTeamsList();
-                    if (updatedSaved.isEmpty()) {
-                        layoutSavedTeamsContainer.setVisibility(View.GONE);
+                public void onRemove(FirebaseManager.SavedTeamItem teamItem) {
+                    if (teamItem == null) return;
+
+                    if (teamItem.isCreator) {
+                        // Admin Delete (Full Firebase Delete)
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("⚠️ Жамоани Бутунлай Ўчириш")
+                                .setMessage("Сиз \"" + teamItem.name + "\" жамоаси АДМИНИСИЗ! Жамоани ўчирсангиз, сизнинг ва БАРЧА аъзоларнинг қурилмаларидан БУТУНЛАЙ ЎЧИРИЛАДИ.\n\nДавом этайликми?")
+                                .setPositiveButton("Ҳа, Гуруҳни бутунлай ўчириш", (d, which) -> {
+                                    fbManager.deleteEntireTeamFromFirebase(teamItem.code);
+                                    Toast.makeText(MainActivity.this, teamItem.name + " жамоаси бутунлай ўчирилди!", Toast.LENGTH_SHORT).show();
+
+                                    List<FirebaseManager.SavedTeamItem> updatedSaved = fbManager.getSavedTeamsList();
+                                    if (updatedSaved.isEmpty()) {
+                                        layoutSavedTeamsContainer.setVisibility(View.GONE);
+                                    } else {
+                                        savedAdapterHolder[0] = new SavedTeamAdapter(updatedSaved, this);
+                                        rvSavedTeams.setAdapter(savedAdapterHolder[0]);
+                                    }
+                                    loadActiveTeamState();
+                                })
+                                .setNegativeButton("Бекор қилиш", null)
+                                .show();
                     } else {
-                        savedAdapterHolder[0] = new SavedTeamAdapter(updatedSaved, this);
-                        rvSavedTeams.setAdapter(savedAdapterHolder[0]);
+                        // Member Remove (Local Saved List Only)
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("👥 Сақланганлардан Чиқариш")
+                                .setMessage("\"" + teamItem.name + "\" жамоасини фақат ўз сақланганларингиздан чиқарасизми? (Жамоа Firebase да ва бошқа аъзоларда сақланиб қолади)")
+                                .setPositiveButton("Ҳа, чиқариш", (d, which) -> {
+                                    fbManager.removeUserFromTeamAndSaved(teamItem.code, fbManager.getUserName());
+                                    Toast.makeText(MainActivity.this, teamItem.name + " сақланганлардан чиқарилди", Toast.LENGTH_SHORT).show();
+
+                                    List<FirebaseManager.SavedTeamItem> updatedSaved = fbManager.getSavedTeamsList();
+                                    if (updatedSaved.isEmpty()) {
+                                        layoutSavedTeamsContainer.setVisibility(View.GONE);
+                                    } else {
+                                        savedAdapterHolder[0] = new SavedTeamAdapter(updatedSaved, this);
+                                        rvSavedTeams.setAdapter(savedAdapterHolder[0]);
+                                    }
+                                    loadActiveTeamState();
+                                })
+                                .setNegativeButton("Бекор қилиш", null)
+                                .show();
                     }
                 }
             });
@@ -565,46 +812,67 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
+        String myUid = fbManager.getCurrentUserId();
+        boolean isScorekeeper = activeScorekeeperUid.isEmpty() || activeScorekeeperUid.equals(myUid);
+
         if (activeCount == 1 && lastActivePlayer != null) {
             String winnerName = lastActivePlayer.getName();
-            winnerDialog = new AlertDialog.Builder(this)
-                    .setTitle("🏆 Ғолиб Аниқланди!")
-                    .setMessage("Табриклаймиз! " + winnerName + " энг охирида 108 дан ошмай қолди ва ҒОЛИБ бўлди!\n\nЎйинни тугатиб, статистикага сақлаймизми?")
-                    .setCancelable(false)
-                    .setPositiveButton("Сақлаш ва Янги ўйин", (dialog, which) -> {
-                        winnerDialog = null;
-                        currentDealerName = "";
-                        String teamCode = fbManager.getCurrentTeamCode();
-                        if (!teamCode.isEmpty()) {
-                            fbManager.finishGameAndRecordStatsInFirebase(teamCode, currentPlayers);
-                        } else {
-                            dbSQL.finishGameAndRecordStats(currentPlayers);
-                            Refresh(dbSQL.readCourses());
-                        }
-                    })
-                    .setNegativeButton("Давом этиш", (dialog, which) -> winnerDialog = null)
-                    .setOnDismissListener(dialog -> winnerDialog = null)
-                    .show();
+            if (isScorekeeper) {
+                winnerDialog = new AlertDialog.Builder(this)
+                        .setTitle("🏆 Ғолиб Аниқланди!")
+                        .setMessage("Табриклаймиз! " + winnerName + " энг охирида 108 дан ошмай қолди ва ҒОЛИБ бўлди!\n\nЎйинни тугатиб, статистикага сақлаймизми?")
+                        .setCancelable(false)
+                        .setPositiveButton("Сақлаш ва Янги ўйин", (dialog, which) -> {
+                            winnerDialog = null;
+                            currentDealerName = "";
+                            String teamCode = fbManager.getCurrentTeamCode();
+                            if (!teamCode.isEmpty()) {
+                                fbManager.finishGameAndRecordStatsInFirebase(teamCode, currentPlayers);
+                            } else {
+                                dbSQL.finishGameAndRecordStats(currentPlayers);
+                                Refresh(dbSQL.readCourses());
+                            }
+                        })
+                        .setNegativeButton("Давом этиш", (dialog, which) -> winnerDialog = null)
+                        .setOnDismissListener(dialog -> winnerDialog = null)
+                        .show();
+            } else {
+                winnerDialog = new AlertDialog.Builder(this)
+                        .setTitle("🏆 Ғолиб Аниқланди!")
+                        .setMessage("Табриклаймиз! " + winnerName + " ҒОЛИБ бўлди!\n\n(✍️ Ҳисобчи " + activeScorekeeperName + " ўйинни якунлаб, статистикага сақламоқда...)")
+                        .setPositiveButton("Тўғри", (dialog, which) -> winnerDialog = null)
+                        .setOnDismissListener(dialog -> winnerDialog = null)
+                        .show();
+            }
         } else if (activeCount == 0 && lowestScorePlayer != null) {
             String winnerName = lowestScorePlayer.getName();
-            winnerDialog = new AlertDialog.Builder(this)
-                    .setTitle("🏆 Ўйин Тугади!")
-                    .setMessage("Барча ўйинчилар 108 дан ошди. Энг кам балл билан " + winnerName + " ҒОЛИБ бўлди!\n\nЎйинни тугатиб, статистикага сақлаймизми?")
-                    .setCancelable(false)
-                    .setPositiveButton("Сақлаш ва Янги ўйин", (dialog, which) -> {
-                        winnerDialog = null;
-                        currentDealerName = "";
-                        String teamCode = fbManager.getCurrentTeamCode();
-                        if (!teamCode.isEmpty()) {
-                            fbManager.finishGameAndRecordStatsInFirebase(teamCode, currentPlayers);
-                        } else {
-                            dbSQL.finishGameAndRecordStats(currentPlayers);
-                            Refresh(dbSQL.readCourses());
-                        }
-                    })
-                    .setNegativeButton("Давом этиш", (dialog, which) -> winnerDialog = null)
-                    .setOnDismissListener(dialog -> winnerDialog = null)
-                    .show();
+            if (isScorekeeper) {
+                winnerDialog = new AlertDialog.Builder(this)
+                        .setTitle("🏆 Ўйин Тугади!")
+                        .setMessage("Барча ўйинчилар 108 дан ошди. Энг кам балл билан " + winnerName + " ҒОЛИБ бўлди!\n\nЎйинни тугатиб, статистикага сақлаймизми?")
+                        .setCancelable(false)
+                        .setPositiveButton("Сақлаш ва Янги ўйин", (dialog, which) -> {
+                            winnerDialog = null;
+                            currentDealerName = "";
+                            String teamCode = fbManager.getCurrentTeamCode();
+                            if (!teamCode.isEmpty()) {
+                                fbManager.finishGameAndRecordStatsInFirebase(teamCode, currentPlayers);
+                            } else {
+                                dbSQL.finishGameAndRecordStats(currentPlayers);
+                                Refresh(dbSQL.readCourses());
+                            }
+                        })
+                        .setNegativeButton("Давом этиш", (dialog, which) -> winnerDialog = null)
+                        .setOnDismissListener(dialog -> winnerDialog = null)
+                        .show();
+            } else {
+                winnerDialog = new AlertDialog.Builder(this)
+                        .setTitle("🏆 Ўйин Тугади!")
+                        .setMessage("Барча ўйинчилар 108 дан ошди. Энг кам балл билан " + winnerName + " ҒОЛИБ бўлди!\n\n(✍️ Ҳисобчи " + activeScorekeeperName + " ўйинни якунлаб, статистикага сақламоқда...)")
+                        .setPositiveButton("Тўғри", (dialog, which) -> winnerDialog = null)
+                        .setOnDismissListener(dialog -> winnerDialog = null)
+                        .show();
+            }
         }
     }
 

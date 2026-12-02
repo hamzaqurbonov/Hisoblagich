@@ -16,6 +16,10 @@ public class StatModel {
     private int rankSum;
     private Map<Integer, Integer> rankCountsMap;
 
+    private double rankSharePercent = 0.0;
+    private double scoreSharePercent = 0.0;
+    private double totalTeamSharePercent = 0.0;
+
     public StatModel(String name, int wins, int losses, int gamesPlayed, int times107, int times77, int totalPoints, int rankSum, Map<Integer, Integer> rankCountsMap) {
         this.name = name;
         this.wins = wins;
@@ -56,6 +60,30 @@ public class StatModel {
         return totalPoints;
     }
 
+    public double getRankSharePercent() {
+        return rankSharePercent;
+    }
+
+    public void setRankSharePercent(double rankSharePercent) {
+        this.rankSharePercent = rankSharePercent;
+    }
+
+    public double getScoreSharePercent() {
+        return scoreSharePercent;
+    }
+
+    public void setScoreSharePercent(double scoreSharePercent) {
+        this.scoreSharePercent = scoreSharePercent;
+    }
+
+    public double getTotalTeamSharePercent() {
+        return totalTeamSharePercent;
+    }
+
+    public void setTotalTeamSharePercent(double totalTeamSharePercent) {
+        this.totalTeamSharePercent = totalTeamSharePercent;
+    }
+
     public String getRankBreakdownStr() {
         if (rankCountsMap == null || rankCountsMap.isEmpty()) {
             return "Маълумот йўқ";
@@ -72,6 +100,21 @@ public class StatModel {
             }
         }
         return sb.length() > 0 ? sb.toString() : "Маълумот йўқ";
+    }
+
+    public int getWeightedRankScore() {
+        if (rankCountsMap == null || rankCountsMap.isEmpty()) {
+            return wins * 3;
+        }
+        int score = 0;
+        for (Map.Entry<Integer, Integer> entry : rankCountsMap.entrySet()) {
+            int rank = entry.getKey();
+            int count = entry.getValue();
+            if (rank == 1) score += count * 3;
+            else if (rank == 2) score += count * 2;
+            else if (rank == 3) score += count * 1;
+        }
+        return score;
     }
 
     public int getWinRate() {

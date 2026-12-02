@@ -114,6 +114,32 @@ public class DbSQL extends SQLiteOpenHelper {
         db.close();
     }
 
+    public void handle107ResetInSqlite(String id) {
+        SQLiteDatabase db = this.getWritableDatabase();
+        Cursor cursor = db.rawQuery("SELECT " + AMOUNTPLUS + " FROM " + TABLE_NAME + " WHERE " + ID_COL + " = ?", new String[]{id});
+        if (cursor.moveToFirst()) {
+            String currentAmountPlus = cursor.getString(0);
+            if (currentAmountPlus == null) currentAmountPlus = "";
+            String newAmountPlus;
+            int equalIndex = currentAmountPlus.lastIndexOf("=");
+            if (equalIndex != -1) {
+                newAmountPlus = currentAmountPlus.substring(0, equalIndex).trim() + "-107=0";
+            } else if (!currentAmountPlus.isEmpty()) {
+                newAmountPlus = currentAmountPlus + "-107=0";
+            } else {
+                newAmountPlus = "107-107=0";
+            }
+
+            ContentValues values = new ContentValues();
+            values.put(AMOUNT, "0");
+            values.put(AMOUNTPLUS, newAmountPlus);
+
+            db.update(TABLE_NAME, values, ID_COL + " = ?", new String[]{id});
+        }
+        cursor.close();
+        db.close();
+    }
+
     public void updateCourse(String id, int addedAmount) {
         SQLiteDatabase db = this.getWritableDatabase();
 
@@ -386,16 +412,20 @@ public class DbSQL extends SQLiteOpenHelper {
 
         for (PlayerGameStatus p : statuses) {
             boolean is77 = p.amountPlus.contains("(7)");
-            boolean isOut = (p.amount >= 108 || is77 || p.elimOrder > 0);
+            boolean is107 = (p.amount == 107 || p.amountPlus.contains("-107") || p.amountPlus.contains("107"));
 
             detailsBuilder.append(p.name).append(": ").append(p.amount);
             if (is77) {
                 detailsBuilder.append(" (7)");
             }
+            if (is107) {
+                detailsBuilder.append(" (107)");
+            }
             detailsBuilder.append(" (").append(p.computedRank).append("-ўрин)");
-            if (isOut && !is77) detailsBuilder.append("");
             detailsBuilder.append("\n");
         }
+
+        detailsBuilder.append("✍️ Ҳисобчи: ").append(FirebaseManager.getInstance(null).getUserName());
 
         // Update player_stats table
         for (PlayerGameStatus p : statuses) {
@@ -468,28 +498,9 @@ public class DbSQL extends SQLiteOpenHelper {
     }
 
     public ArrayList<StatModel> getPlayerStats() {
-        ArrayList<StatModel> list = new ArrayList<>();
-        SQLiteDatabase db = this.getReadableDatabase();
-        Cursor cursor = db.rawQuery("SELECT * FROM " + STAT_TABLE + " ORDER BY " + STAT_WINS + " DESC, " + STAT_GAMES + " ASC", null);
-
-        if (cursor.moveToFirst()) {
-            do {
-                String name = cursor.getString(cursor.getColumnIndexOrThrow(STAT_NAME));
-                int wins = cursor.getInt(cursor.getColumnIndexOrThrow(STAT_WINS));
-                int losses = cursor.getInt(cursor.getColumnIndexOrThrow(STAT_LOSSES));
-                int games = cursor.getInt(cursor.getColumnIndexOrThrow(STAT_GAMES));
-                int times107 = cursor.getInt(cursor.getColumnIndexOrThrow(STAT_107));
-                int times77 = cursor.getInt(cursor.getColumnIndexOrThrow(STAT_77));
-                int totalPoints = cursor.getInt(cursor.getColumnIndexOrThrow(STAT_POINTS));
-                int rankSum = cursor.getInt(cursor.getColumnIndexOrThrow(STAT_RANK_SUM));
-                String rankCountsStr = cursor.getString(cursor.getColumnIndexOrThrow(STAT_RANK_COUNTS));
-
-                Map<Integer, Integer> rankMap = parseRankMap(rankCountsStr);
-                list.add(new StatModel(name, wins, losses, games, times107, times77, totalPoints, rankSum, rankMap));
-            } while (cursor.moveToNext());
-        }
-        cursor.close();
-        return list;
+        ArrayList<GameHistoryModel> historyList = getGameHistory();
+        List<StatModel> derivedStats = FirebaseManager.deriveStatsFromHistory(historyList);
+        return new ArrayList<>(derivedStats);
     }
 
     public ArrayList<GameHistoryModel> getGameHistory() {

@@ -3,19 +3,20 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="12dp"
-    android:layout_marginVertical="6dp"
-    app:cardCornerRadius="14dp"
-    app:cardElevation="3dp"
+    android:layout_marginHorizontal="10dp"
+    android:layout_marginVertical="3dp"
+    app:cardCornerRadius="10dp"
+    app:cardElevation="2dp"
     app:cardBackgroundColor="#FFFFFF">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp">
 
-        <!-- Header: Name & Win Rate -->
+        <!-- Header: Name & Share Badge -->
         <RelativeLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
@@ -25,105 +26,126 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_alignParentStart="true"
-                android:layout_toStartOf="@id/tvWinRate"
-                android:text="Ўйинчи: Иномжон"
+                android:layout_toStartOf="@id/layout_badge_container"
+                android:layout_centerVertical="true"
+                android:text="1. Иномжон"
                 android:textColor="#1565C0"
-                android:textSize="18sp"
-                android:textStyle="bold" />
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
 
-            <TextView
-                android:id="@+id/tvWinRate"
+            <LinearLayout
+                android:id="@+id/layout_badge_container"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_alignParentEnd="true"
-                android:background="#E8F5E9"
-                android:textColor="#2E7D32"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
-                android:text="0% Ғалаба" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvShareBreakdown"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="#757575"
+                    android:textSize="10sp"
+                    android:layout_marginEnd="6dp"
+                    android:text="Ўрин: 50% | Балл: 36%" />
+
+                <TextView
+                    android:id="@+id/tvWinRate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/edittext_bg"
+                    android:backgroundTint="#E8F5E9"
+                    android:textColor="#2E7D32"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="3dp"
+                    android:text="43% Улуши" />
+            </LinearLayout>
         </RelativeLayout>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="#F0F0F0"
-            android:layout_marginVertical="10dp" />
-
-        <!-- Row 1: Games & Wins -->
+        <!-- Row 1: Games | Wins | Points -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="5dp">
 
             <TextView
                 android:id="@+id/tvStatGames"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Ўйинлар: 0"
+                android:text="🎮 Ўйин: 0"
                 android:textColor="#424242"
-                android:textSize="14sp" />
+                android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/tvStatWins"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Ғалаба: 0"
+                android:text="🏆 Ғалаба: 0"
                 android:textColor="#2E7D32"
-                android:textSize="14sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvStatPoints"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:text="📊 Ҳисоб: 0"
+                android:textColor="#616161"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Row 2: Ranks breakdown (1-ўрин: X | 2-ўрин: Y) -->
-        <TextView
-            android:id="@+id/tvStatRank"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Ўринлар: 1-ўрин: 0"
-            android:textColor="#E65100"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <!-- Row 3: 107s & -77s -->
+        <!-- Row 2: Special Badges (107 & 77) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginTop="8dp">
+            android:gravity="center_vertical"
+            android:layout_marginTop="4dp">
 
             <TextView
                 android:id="@+id/tvStat107"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Омадли 107: 0"
+                android:text="🌟 107: 0"
                 android:textColor="#F57C00"
-                android:textSize="14sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/tvStat77"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Бахтсиз 7: 0"
+                android:gravity="end"
+                android:text="💣 (7): 0"
                 android:textColor="#C62828"
-                android:textSize="14sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Row 4: Total points -->
+        <!-- Row 3 (Bottom Row): Full-Width Ranks Breakdown -->
         <TextView
-            android:id="@+id/tvStatPoints"
+            android:id="@+id/tvStatRank"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Тўпланган баллар: 0"
-            android:textColor="#616161"
-            android:textSize="14sp" />
+            android:layout_marginTop="4dp"
+            android:text="🥇 1-ўрин: 0  |  2-ўрин: 0"
+            android:textColor="#E65100"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:maxLines="2"
+            android:ellipsize="end" />
 
     </LinearLayout>
 </androidx.cardview.widget.CardView>

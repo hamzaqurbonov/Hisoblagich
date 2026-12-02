@@ -93,9 +93,9 @@ public class ItemAdapter extends RecyclerView.Adapter<ItemAdapter.ItemViewHolder
             holder.tvBadge.setTextColor(Color.parseColor("#F57F17"));
 
             if (!teamCode.isEmpty()) {
-                fbManager.resetPlayerScoreInFirebase(teamCode, item.getName());
+                fbManager.handle107ResetInFirebase(teamCode, item.getName());
             } else {
-                dbSQL.updateNull(String.valueOf(item.getId()), "0", "0");
+                dbSQL.handle107ResetInSqlite(String.valueOf(item.getId()));
             }
         } else if (amount >= 108) {
             holder.etNumber.setVisibility(View.GONE);

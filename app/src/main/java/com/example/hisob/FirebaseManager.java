@@ -39,10 +39,14 @@ public class FirebaseManager {
     public static class SavedTeamItem {
         public String code;
         public String name;
+        public String createdBy;
+        public boolean isCreator;
 
-        public SavedTeamItem(String code, String name) {
+        public SavedTeamItem(String code, String name, String createdBy, boolean isCreator) {
             this.code = code;
             this.name = name;
+            this.createdBy = createdBy != null ? createdBy : "";
+            this.isCreator = isCreator;
         }
     }
 
@@ -76,6 +80,10 @@ public class FirebaseManager {
         void onPlayerListLoaded(List<String> activeList, List<String> trashList);
     }
 
+    public interface OnScorekeeperListener {
+        void onScorekeeperChanged(String uid, String name);
+    }
+
     private FirebaseManager(Context context) {
         this.context = context.getApplicationContext();
         try {
@@ -104,6 +112,34 @@ public class FirebaseManager {
         return user != null ? user.getUid() : "anonymous";
     }
 
+    public void forceSyncNetwork(String teamCode, Runnable onComplete) {
+        try {
+            FirebaseDatabase db = FirebaseDatabase.getInstance(DB_URL);
+            db.goOffline();
+            db.goOnline();
+            if (teamCode != null && !teamCode.isEmpty()) {
+                mDatabase.child("teams").child(teamCode).child("activeGame").keepSynced(true);
+                mDatabase.child("teams").child(teamCode).child("playerList").keepSynced(true);
+                mDatabase.child("teams").child(teamCode).child("activeGame").child("players")
+                        .addListenerForSingleValueEvent(new ValueEventListener() {
+                            @Override
+                            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                                if (onComplete != null) onComplete.run();
+                            }
+
+                            @Override
+                            public void onCancelled(@NonNull DatabaseError error) {
+                                if (onComplete != null) onComplete.run();
+                            }
+                        });
+            } else {
+                if (onComplete != null) onComplete.run();
+            }
+        } catch (Exception ignored) {
+            if (onComplete != null) onComplete.run();
+        }
+    }
+
     // SharedPreferences Helpers
     public void saveCurrentTeam(String teamCode, String teamName) {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
@@ -127,62 +163,135 @@ public class FirebaseManager {
 
     public String getUserName() {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        return prefs.getString(KEY_USER_NAME, "Иномжон");
+        return prefs.getString(KEY_USER_NAME, "");
+    }
+
+    // --- Scorekeeper Sync ---
+
+    public void setScorekeeper(String teamCode, String playerName) {
+        if (teamCode == null || teamCode.isEmpty()) return;
+        Map<String, Object> data = new HashMap<>();
+        data.put("uid", getCurrentUserId());
+        data.put("name", playerName);
+        data.put("timestamp", System.currentTimeMillis());
+        mDatabase.child("teams").child(teamCode).child("activeGame").child("scorekeeper").setValue(data);
+    }
+
+    public void listenToScorekeeper(String teamCode, OnScorekeeperListener listener) {
+        if (teamCode == null || teamCode.isEmpty()) return;
+        DatabaseReference skRef = mDatabase.child("teams").child(teamCode).child("activeGame").child("scorekeeper");
+        skRef.keepSynced(true);
+        skRef.addValueEventListener(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                if (snapshot.exists()) {
+                    String uid = snapshot.child("uid").getValue(String.class);
+                    String name = snapshot.child("name").getValue(String.class);
+                    listener.onScorekeeperChanged(uid != null ? uid : "", name != null ? name : "");
+                } else {
+                    listener.onScorekeeperChanged("", "");
+                }
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        });
     }
 
     // --- Saved Teams Manager ---
 
-    public void addTeamToSavedList(String teamCode, String teamName) {
+    public void addTeamToSavedList(String teamCode, String teamName, String createdBy) {
         if (teamCode == null || teamCode.isEmpty()) return;
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         String currentSaved = prefs.getString("saved_teams_json", "");
 
-        Map<String, String> map = parseTeamsString(currentSaved);
-        map.put(teamCode, teamName != null ? teamName : "Жамоа " + teamCode);
+        Map<String, SavedTeamItem> map = parseSavedTeamsMap(currentSaved);
+        String myUid = getCurrentUserId();
+        String creator = createdBy != null ? createdBy : "";
+        boolean isCreator = !creator.isEmpty() && creator.equals(myUid);
 
-        prefs.edit().putString("saved_teams_json", serializeTeamsMap(map)).apply();
+        map.put(teamCode, new SavedTeamItem(teamCode, teamName != null ? teamName : "Жамоа " + teamCode, creator, isCreator));
+
+        prefs.edit().putString("saved_teams_json", serializeSavedTeamsMap(map)).apply();
+    }
+
+    public void addTeamToSavedList(String teamCode, String teamName) {
+        addTeamToSavedList(teamCode, teamName, getCurrentUserId());
     }
 
     public List<SavedTeamItem> getSavedTeamsList() {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         String currentSaved = prefs.getString("saved_teams_json", "");
-        Map<String, String> map = parseTeamsString(currentSaved);
+        Map<String, SavedTeamItem> map = parseSavedTeamsMap(currentSaved);
 
-        List<SavedTeamItem> list = new ArrayList<>();
-        for (Map.Entry<String, String> entry : map.entrySet()) {
-            list.add(new SavedTeamItem(entry.getKey(), entry.getValue()));
-        }
-        return list;
+        return new ArrayList<>(map.values());
     }
 
     public void removeTeamFromSavedList(String teamCode) {
         if (teamCode == null || teamCode.isEmpty()) return;
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         String currentSaved = prefs.getString("saved_teams_json", "");
-        Map<String, String> map = parseTeamsString(currentSaved);
+        Map<String, SavedTeamItem> map = parseSavedTeamsMap(currentSaved);
         map.remove(teamCode);
-        prefs.edit().putString("saved_teams_json", serializeTeamsMap(map)).apply();
+        prefs.edit().putString("saved_teams_json", serializeSavedTeamsMap(map)).apply();
     }
 
-    private static Map<String, String> parseTeamsString(String str) {
-        Map<String, String> map = new HashMap<>();
+    public void deleteEntireTeamFromFirebase(String teamCode) {
+        if (teamCode == null || teamCode.isEmpty()) return;
+
+        // 1. Delete the entire team node in Firebase
+        mDatabase.child("teams").child(teamCode).removeValue();
+
+        // 2. Remove team from local saved list
+        removeTeamFromSavedList(teamCode);
+
+        // 3. Reset active team if it was selected
+        if (teamCode.equals(getCurrentTeamCode())) {
+            saveCurrentTeam("", "");
+        }
+    }
+
+    public void removeUserFromTeamAndSaved(String teamCode, String userName) {
+        if (teamCode == null || teamCode.isEmpty()) return;
+
+        // 1. Remove user from team members in Firebase
+        if (userName != null && !userName.trim().isEmpty()) {
+            mDatabase.child("teams").child(teamCode).child("members").child(userName.trim()).removeValue();
+        }
+
+        // 2. Remove team from local saved list
+        removeTeamFromSavedList(teamCode);
+
+        // 3. Reset active team if it was selected
+        if (teamCode.equals(getCurrentTeamCode())) {
+            saveCurrentTeam("", "");
+        }
+    }
+
+    private Map<String, SavedTeamItem> parseSavedTeamsMap(String str) {
+        Map<String, SavedTeamItem> map = new HashMap<>();
         if (str == null || str.trim().isEmpty()) return map;
+        String myUid = getCurrentUserId();
         String[] pairs = str.split(";");
         for (String pair : pairs) {
             String[] kv = pair.split("::");
-            if (kv.length == 2) {
-                map.put(kv[0], kv[1]);
+            if (kv.length >= 2) {
+                String code = kv[0];
+                String name = kv[1];
+                String createdBy = kv.length >= 3 ? kv[2] : "";
+                boolean isCreator = !createdBy.isEmpty() && createdBy.equals(myUid);
+                map.put(code, new SavedTeamItem(code, name, createdBy, isCreator));
             }
         }
         return map;
     }
 
-    private static String serializeTeamsMap(Map<String, String> map) {
+    private String serializeSavedTeamsMap(Map<String, SavedTeamItem> map) {
         if (map == null || map.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, String> entry : map.entrySet()) {
+        for (SavedTeamItem item : map.values()) {
             if (sb.length() > 0) sb.append(";");
-            sb.append(entry.getKey()).append("::").append(entry.getValue());
+            sb.append(item.code).append("::").append(item.name).append("::").append(item.createdBy);
         }
         return sb.toString();
     }
@@ -192,12 +301,13 @@ public class FirebaseManager {
     public void createTeam(String teamName, String creatorName, OnTeamCreatedListener listener) {
         ensureAuth();
         String teamCode = String.format(Locale.US, "%06d", new Random().nextInt(1000000));
+        String myUid = getCurrentUserId();
 
         DatabaseReference teamRef = mDatabase.child("teams").child(teamCode);
         Map<String, Object> teamData = new HashMap<>();
         teamData.put("name", teamName);
         teamData.put("code", teamCode);
-        teamData.put("createdBy", getCurrentUserId());
+        teamData.put("createdBy", myUid);
         teamData.put("createdAt", System.currentTimeMillis());
 
         teamRef.setValue(teamData).addOnCompleteListener(task -> {
@@ -205,8 +315,9 @@ public class FirebaseManager {
                 teamRef.child("members").child(creatorName).setValue(true);
                 addPlayerToTeamList(teamCode, creatorName);
                 saveCurrentTeam(teamCode, teamName);
-                addTeamToSavedList(teamCode, teamName);
+                addTeamToSavedList(teamCode, teamName, myUid);
                 saveUserName(creatorName);
+                setScorekeeper(teamCode, creatorName);
                 listener.onSuccess(teamCode, teamName);
             } else {
                 listener.onError(task.getException() != null ? task.getException().getMessage() : "Хатолик юз берди");
@@ -225,11 +336,28 @@ public class FirebaseManager {
                     String teamName = snapshot.child("name").getValue(String.class);
                     if (teamName == null) teamName = "Жамоа " + teamCode;
 
+                    String createdBy = snapshot.child("createdBy").getValue(String.class);
+
                     teamRef.child("members").child(playerName).setValue(true);
                     addPlayerToTeamList(teamCode, playerName);
                     saveCurrentTeam(teamCode, teamName);
-                    addTeamToSavedList(teamCode, teamName);
+                    addTeamToSavedList(teamCode, teamName, createdBy != null ? createdBy : "");
                     saveUserName(playerName);
+
+                    // Set scorekeeper if none exists
+                    DatabaseReference skRef = teamRef.child("activeGame").child("scorekeeper");
+                    skRef.addListenerForSingleValueEvent(new ValueEventListener() {
+                        @Override
+                        public void onDataChange(@NonNull DataSnapshot skSnap) {
+                            if (!skSnap.exists()) {
+                                setScorekeeper(teamCode, playerName);
+                            }
+                        }
+
+                        @Override
+                        public void onCancelled(@NonNull DatabaseError error) {}
+                    });
+
                     listener.onSuccess(teamCode, teamName);
                 } else {
                     listener.onError("Жамоа коди топилмади: " + teamCode);
@@ -248,7 +376,9 @@ public class FirebaseManager {
     public void listenToTeamPlayerList(String teamCode, OnPlayerListListener listener) {
         if (teamCode == null || teamCode.isEmpty()) return;
 
-        mDatabase.child("teams").child(teamCode).child("playerList").addValueEventListener(new ValueEventListener() {
+        DatabaseReference plRef = mDatabase.child("teams").child(teamCode).child("playerList");
+        plRef.keepSynced(true);
+        plRef.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
                 List<String> activeList = new ArrayList<>();
@@ -321,6 +451,7 @@ public class FirebaseManager {
         if (teamCode == null || teamCode.isEmpty()) return null;
 
         DatabaseReference gameRef = mDatabase.child("teams").child(teamCode).child("activeGame").child("players");
+        gameRef.keepSynced(true);
 
         ValueEventListener valListener = new ValueEventListener() {
             @Override
@@ -389,6 +520,45 @@ public class FirebaseManager {
         updates.put("amount", "0");
         updates.put("amountplus", "0");
         pRef.updateChildren(updates);
+    }
+
+    public void handle107ResetInFirebase(String teamCode, String playerName) {
+        if (teamCode == null || teamCode.isEmpty()) return;
+        DatabaseReference pRef = mDatabase.child("teams").child(teamCode).child("activeGame").child("players").child(playerName);
+
+        pRef.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                if (snapshot.exists()) {
+                    String amountStr = snapshot.child("amount").getValue(String.class);
+                    String amountPlusStr = snapshot.child("amountplus").getValue(String.class);
+
+                    int currentAmount = 0;
+                    try { currentAmount = Integer.parseInt(amountStr); } catch (Exception ignored) {}
+
+                    if (currentAmount == 107) {
+                        if (amountPlusStr == null) amountPlusStr = "";
+                        String newAmountPlus;
+                        int equalIndex = amountPlusStr.lastIndexOf("=");
+                        if (equalIndex != -1) {
+                            newAmountPlus = amountPlusStr.substring(0, equalIndex).trim() + "-107=0";
+                        } else if (!amountPlusStr.isEmpty()) {
+                            newAmountPlus = amountPlusStr + "-107=0";
+                        } else {
+                            newAmountPlus = "107-107=0";
+                        }
+
+                        Map<String, Object> updates = new HashMap<>();
+                        updates.put("amount", "0");
+                        updates.put("amountplus", newAmountPlus);
+                        pRef.updateChildren(updates);
+                    }
+                }
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        });
     }
 
     public void recordFirebasePlayerElimination(String teamCode, String playerName) {
@@ -519,6 +689,16 @@ public class FirebaseManager {
 
                 if (statuses.isEmpty()) return;
 
+                // Zero-Sum Guardrail: If all player scores are 0, skip recording duplicate empty games!
+                boolean isAllZeros = true;
+                for (DbSQL.PlayerGameStatus p : statuses) {
+                    if (p.amount > 0 || p.amountPlus.contains("(7)")) {
+                        isAllZeros = false;
+                        break;
+                    }
+                }
+                if (isAllZeros) return;
+
                 List<DbSQL.PlayerGameStatus> activePlayers = new ArrayList<>();
                 List<DbSQL.PlayerGameStatus> eliminatedPlayers = new ArrayList<>();
 
@@ -541,13 +721,13 @@ public class FirebaseManager {
                     int order2 = p2.elimOrder;
 
                     if (order1 != order2) {
-                        if (order1 == 0) order1 = 999; // order 0 means eliminated in final turn -> stayed longest!
+                        if (order1 == 0) order1 = 999;
                         if (order2 == 0) order2 = 999;
                         if (order1 != order2) {
-                            return Integer.compare(order2, order1); // Higher elimOrder = eliminated later = better rank
+                            return Integer.compare(order2, order1);
                         }
                     }
-                    return Integer.compare(p1.amount, p2.amount); // Lower score (closest to 107) = stayed longer
+                    return Integer.compare(p1.amount, p2.amount);
                 });
 
                 int currentRank = 1;
@@ -576,16 +756,21 @@ public class FirebaseManager {
 
                 for (DbSQL.PlayerGameStatus p : statuses) {
                     boolean is77 = p.amountPlus.contains("(7)");
-                    boolean isOut = (p.amount >= 108 || is77 || p.elimOrder > 0);
+                    boolean is107 = (p.amount == 107 || p.amountPlus.contains("-107") || p.amountPlus.contains("107"));
 
                     detailsBuilder.append(p.name).append(": ").append(p.amount);
                     if (is77) {
                         detailsBuilder.append(" (7)");
                     }
+                    if (is107) {
+                        detailsBuilder.append(" (107)");
+                    }
                     detailsBuilder.append(" (").append(p.computedRank).append("-ўрин)");
-                    if (isOut && !is77) detailsBuilder.append("");
                     detailsBuilder.append("\n");
                 }
+
+                String currentScorekeeper = getUserName();
+                detailsBuilder.append("✍️ Ҳисобчи: ").append(currentScorekeeper);
 
                 // Save to Firebase History
                 DatabaseReference histRef = mDatabase.child("teams").child(teamCode).child("history").push();
@@ -594,43 +779,6 @@ public class FirebaseManager {
                 histData.put("winnerName", winnerName);
                 histData.put("details", detailsBuilder.toString().trim());
                 histRef.setValue(histData);
-
-                // Update Firebase Stats for each player
-                DatabaseReference statsRef = mDatabase.child("teams").child(teamCode).child("stats");
-
-                for (DbSQL.PlayerGameStatus p : statuses) {
-                    boolean isWin = (p.computedRank == 1);
-                    DatabaseReference pStatRef = statsRef.child(p.name);
-
-                    pStatRef.addListenerForSingleValueEvent(new ValueEventListener() {
-                        @Override
-                        public void onDataChange(@NonNull DataSnapshot snap) {
-                            int wins = getIntVal(snap.child("wins"));
-                            int losses = getIntVal(snap.child("losses"));
-                            int games = getIntVal(snap.child("games_played"));
-                            int points = getIntVal(snap.child("total_points"));
-                            int rankSum = getIntVal(snap.child("total_rank"));
-                            String oldRankCounts = snap.child("rank_counts").getValue(String.class);
-
-                            Map<Integer, Integer> rankMap = DbSQL.parseRankMap(oldRankCounts);
-                            rankMap.put(p.computedRank, rankMap.getOrDefault(p.computedRank, 0) + 1);
-                            String newRankCounts = DbSQL.serializeRankMap(rankMap);
-
-                            Map<String, Object> statUpdates = new HashMap<>();
-                            statUpdates.put("wins", isWin ? wins + 1 : wins);
-                            statUpdates.put("losses", !isWin ? losses + 1 : losses);
-                            statUpdates.put("games_played", games + 1);
-                            statUpdates.put("total_points", points + p.amount);
-                            statUpdates.put("total_rank", rankSum + p.computedRank);
-                            statUpdates.put("rank_counts", newRankCounts);
-
-                            pStatRef.updateChildren(statUpdates);
-                        }
-
-                        @Override
-                        public void onCancelled(@NonNull DatabaseError error) {}
-                    });
-                }
 
                 // Reset active game scores to 0 for new match, and set 1st place winner to order = 1 (position 0 / Card Dealer 🎴)
                 DatabaseReference activePlayersRef = mDatabase.child("teams").child(teamCode).child("activeGame").child("players");
@@ -688,6 +836,92 @@ public class FirebaseManager {
         });
     }
 
+    // --- Dynamic Stats Derived From Match History (Своди) ---
+
+    public static List<StatModel> deriveStatsFromHistory(List<GameHistoryModel> historyList) {
+        if (historyList == null || historyList.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        Map<String, StatBuilder> map = new HashMap<>();
+
+        for (GameHistoryModel game : historyList) {
+            String details = game.getDetails();
+            if (details == null || details.isEmpty()) continue;
+
+            String[] lines = details.split("\n");
+            for (String rawLine : lines) {
+                String line = rawLine.trim();
+                if (line.isEmpty() || line.startsWith("✍️")) continue;
+
+                int colonIdx = line.indexOf(":");
+                if (colonIdx == -1) continue;
+
+                String name = line.substring(0, colonIdx).trim();
+                String rest = line.substring(colonIdx + 1).trim();
+
+                int spaceIdx = rest.indexOf(" ");
+                int amount = 0;
+                if (spaceIdx != -1) {
+                    try { amount = Integer.parseInt(rest.substring(0, spaceIdx).trim()); } catch (Exception ignored) {}
+                }
+
+                int rank = 0;
+                int rankStart = rest.indexOf("(");
+                int rankEnd = rest.indexOf("-ўрин)");
+                if (rankStart != -1 && rankEnd != -1 && rankEnd > rankStart) {
+                    try { rank = Integer.parseInt(rest.substring(rankStart + 1, rankEnd).trim()); } catch (Exception ignored) {}
+                }
+
+                boolean is77 = rest.contains("(7)") || rest.contains("[Бахтсиз -77]");
+                boolean is107 = rest.contains("(107)") || rest.contains("[Омадли 107]");
+
+                StatBuilder builder = map.computeIfAbsent(name, StatBuilder::new);
+                builder.gamesPlayed++;
+                builder.totalPoints += amount;
+                if (rank > 0) {
+                    builder.rankSum += rank;
+                    builder.rankCountsMap.put(rank, builder.rankCountsMap.getOrDefault(rank, 0) + 1);
+                    if (rank == 1) {
+                        builder.wins++;
+                    } else {
+                        builder.losses++;
+                    }
+                }
+                if (is77) builder.times77++;
+                if (is107) builder.times107++;
+            }
+        }
+
+        List<StatModel> statList = new ArrayList<>();
+        for (StatBuilder b : map.values()) {
+            statList.add(b.build());
+        }
+
+        statList.sort((s1, s2) -> Integer.compare(s2.getWins(), s1.getWins()));
+        return statList;
+    }
+
+    private static class StatBuilder {
+        String name;
+        int wins = 0;
+        int losses = 0;
+        int gamesPlayed = 0;
+        int times107 = 0;
+        int times77 = 0;
+        int totalPoints = 0;
+        int rankSum = 0;
+        Map<Integer, Integer> rankCountsMap = new HashMap<>();
+
+        StatBuilder(String name) {
+            this.name = name;
+        }
+
+        StatModel build() {
+            return new StatModel(name, wins, losses, gamesPlayed, times107, times77, totalPoints, rankSum, rankCountsMap);
+        }
+    }
+
     // --- Team Isolated Stats and History ---
 
     public void listenToTeamStatsCategorized(String teamCode, OnCategorizedStatsDataListener listener) {
@@ -696,7 +930,7 @@ public class FirebaseManager {
         mDatabase.child("teams").child(teamCode).addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot teamSnapshot) {
-                DataSnapshot statsSnap = teamSnapshot.child("stats");
+                DataSnapshot historySnap = teamSnapshot.child("history");
                 DataSnapshot playerListSnap = teamSnapshot.child("playerList");
 
                 Map<String, String> playerStatusMap = new HashMap<>();
@@ -707,36 +941,28 @@ public class FirebaseManager {
                     }
                 }
 
+                List<GameHistoryModel> historyList = new ArrayList<>();
+                int idCounter = 1;
+                for (DataSnapshot child : historySnap.getChildren()) {
+                    String dateStr = child.child("dateStr").getValue(String.class);
+                    String winnerName = child.child("winnerName").getValue(String.class);
+                    String details = child.child("details").getValue(String.class);
+                    historyList.add(new GameHistoryModel(idCounter++, dateStr != null ? dateStr : "", winnerName != null ? winnerName : "", details != null ? details : ""));
+                }
+
+                List<StatModel> allDerivedStats = deriveStatsFromHistory(historyList);
+
                 List<StatModel> activeStats = new ArrayList<>();
                 List<StatModel> trashStats = new ArrayList<>();
 
-                for (DataSnapshot child : statsSnap.getChildren()) {
-                    String name = child.getKey();
-                    if (name == null) continue;
-
-                    int wins = getIntVal(child.child("wins"));
-                    int losses = getIntVal(child.child("losses"));
-                    int games = getIntVal(child.child("games_played"));
-                    int times107 = getIntVal(child.child("times_107"));
-                    int times77 = getIntVal(child.child("times_77"));
-                    int totalPoints = getIntVal(child.child("total_points"));
-                    int rankSum = getIntVal(child.child("total_rank"));
-                    String rankCountsStr = child.child("rank_counts").getValue(String.class);
-
-                    Map<Integer, Integer> rankMap = DbSQL.parseRankMap(rankCountsStr);
-                    StatModel statModel = new StatModel(name, wins, losses, games, times107, times77, totalPoints, rankSum, rankMap);
-
-                    String status = playerStatusMap.getOrDefault(name, "active");
+                for (StatModel statModel : allDerivedStats) {
+                    String status = playerStatusMap.getOrDefault(statModel.getName(), "active");
                     if ("archived".equals(status)) {
                         trashStats.add(statModel);
                     } else {
                         activeStats.add(statModel);
                     }
                 }
-
-                // Sort stats by Wins descending (highest wins first at top)
-                activeStats.sort((s1, s2) -> Integer.compare(s2.getWins(), s1.getWins()));
-                trashStats.sort((s1, s2) -> Integer.compare(s2.getWins(), s1.getWins()));
 
                 listener.onStatsLoaded(activeStats, trashStats);
             }
@@ -749,28 +975,19 @@ public class FirebaseManager {
     public void listenToTeamStats(String teamCode, OnStatsDataListener listener) {
         if (teamCode == null || teamCode.isEmpty()) return;
 
-        mDatabase.child("teams").child(teamCode).child("stats").addValueEventListener(new ValueEventListener() {
+        mDatabase.child("teams").child(teamCode).child("history").addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
-                List<StatModel> statList = new ArrayList<>();
+                List<GameHistoryModel> historyList = new ArrayList<>();
+                int idCounter = 1;
                 for (DataSnapshot child : snapshot.getChildren()) {
-                    String name = child.getKey();
-                    int wins = getIntVal(child.child("wins"));
-                    int losses = getIntVal(child.child("losses"));
-                    int games = getIntVal(child.child("games_played"));
-                    int times107 = getIntVal(child.child("times_107"));
-                    int times77 = getIntVal(child.child("times_77"));
-                    int totalPoints = getIntVal(child.child("total_points"));
-                    int rankSum = getIntVal(child.child("total_rank"));
-                    String rankCountsStr = child.child("rank_counts").getValue(String.class);
-
-                    Map<Integer, Integer> rankMap = DbSQL.parseRankMap(rankCountsStr);
-                    statList.add(new StatModel(name, wins, losses, games, times107, times77, totalPoints, rankSum, rankMap));
+                    String dateStr = child.child("dateStr").getValue(String.class);
+                    String winnerName = child.child("winnerName").getValue(String.class);
+                    String details = child.child("details").getValue(String.class);
+                    historyList.add(new GameHistoryModel(idCounter++, dateStr != null ? dateStr : "", winnerName != null ? winnerName : "", details != null ? details : ""));
                 }
 
-                // Sort statList by Wins descending (highest wins first at top)
-                statList.sort((s1, s2) -> Integer.compare(s2.getWins(), s1.getWins()));
-
+                List<StatModel> statList = deriveStatsFromHistory(historyList);
                 listener.onStatsLoaded(statList);
             }
 

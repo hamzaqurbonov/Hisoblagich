@@ -1,6 +1,7 @@
 package com.example.hisob;
 
 import android.annotation.SuppressLint;
+import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,7 +18,7 @@ public class SavedTeamAdapter extends RecyclerView.Adapter<SavedTeamAdapter.Save
 
     public interface OnSavedTeamActionListener {
         void onSelect(String teamCode, String teamName);
-        void onRemove(String teamCode);
+        void onRemove(FirebaseManager.SavedTeamItem teamItem);
     }
 
     private OnSavedTeamActionListener listener;
@@ -39,14 +40,22 @@ public class SavedTeamAdapter extends RecyclerView.Adapter<SavedTeamAdapter.Save
     public void onBindViewHolder(@NonNull SavedTeamViewHolder holder, int position) {
         FirebaseManager.SavedTeamItem item = teamList.get(position);
         holder.tvName.setText(item.name);
-        holder.tvCode.setText("Код: " + item.code);
+        holder.tvCode.setText("🔑 " + item.code);
+
+        if (item.isCreator) {
+            holder.tvBadge.setText("👑 Админ");
+            holder.tvBadge.setTextColor(Color.parseColor("#EF6C00"));
+        } else {
+            holder.tvBadge.setText("👥 Аъзо");
+            holder.tvBadge.setTextColor(Color.parseColor("#757575"));
+        }
 
         holder.itemView.setOnClickListener(v -> {
             if (listener != null) listener.onSelect(item.code, item.name);
         });
 
         holder.btnRemove.setOnClickListener(v -> {
-            if (listener != null) listener.onRemove(item.code);
+            if (listener != null) listener.onRemove(item);
         });
     }
 
@@ -56,13 +65,14 @@ public class SavedTeamAdapter extends RecyclerView.Adapter<SavedTeamAdapter.Save
     }
 
     public static class SavedTeamViewHolder extends RecyclerView.ViewHolder {
-        TextView tvName, tvCode;
+        TextView tvName, tvCode, tvBadge;
         ImageView btnRemove;
 
         public SavedTeamViewHolder(@NonNull View itemView) {
             super(itemView);
             tvName = itemView.findViewById(R.id.tvSavedTeamName);
             tvCode = itemView.findViewById(R.id.tvSavedTeamCode);
+            tvBadge = itemView.findViewById(R.id.tvSavedTeamBadge);
             btnRemove = itemView.findViewById(R.id.btnRemoveSavedTeam);
         }
     }
