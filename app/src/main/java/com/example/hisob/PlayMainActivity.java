@@ -16,9 +16,9 @@ import java.util.Random;
 public class PlayMainActivity extends AppCompatActivity {
     private FirebaseManager fbManager;
 
-    private TextView btnPlayNow;
-    private View btnCreateRoom, btnJoinByCode, btnAllRooms, room204Row;
-    private View navHome, navRating, navProfile;
+    private View btnPlayBots;
+    private View btnJoinByCode;
+    private View navHome;
     private TextView tvProfileInitials;
 
     @Override
@@ -28,15 +28,9 @@ public class PlayMainActivity extends AppCompatActivity {
 
         fbManager = FirebaseManager.getInstance(this);
 
-        btnPlayNow = findViewById(R.id.btnPlayNow);
-        btnCreateRoom = findViewById(R.id.btnCreateRoom);
+        btnPlayBots = findViewById(R.id.btnPlayBots);
         btnJoinByCode = findViewById(R.id.btnJoinByCode);
-        btnAllRooms = findViewById(R.id.btnAllRooms);
-        room204Row = findViewById(R.id.room204Row);
-
         navHome = findViewById(R.id.navHome);
-        navRating = findViewById(R.id.navRating);
-        navProfile = findViewById(R.id.navProfile);
         tvProfileInitials = findViewById(R.id.tvProfileInitials);
 
         String userName = fbManager.getUserName();
@@ -48,12 +42,7 @@ public class PlayMainActivity extends AppCompatActivity {
             if (tvProfileInitials != null) tvProfileInitials.setText(initial);
         }
 
-        View btnPlayBots = findViewById(R.id.btnPlayBots);
-
-        if (btnPlayNow != null) {
-            btnPlayNow.setOnClickListener(v -> createNewRoomAndLaunch());
-        }
-
+        // 1. Ботлар билан ўйнаш (Оффлайн)
         if (btnPlayBots != null) {
             btnPlayBots.setOnClickListener(v -> {
                 Intent intent = new Intent(PlayMainActivity.this, GameActivity.class);
@@ -62,36 +51,30 @@ public class PlayMainActivity extends AppCompatActivity {
             });
         }
 
-        if (btnCreateRoom != null) {
-            btnCreateRoom.setOnClickListener(v -> createNewRoomAndLaunch());
-        }
-
+        // 2. Онлайн (Код орқали хона яратиш ёки қўшилиш)
         if (btnJoinByCode != null) {
-            btnJoinByCode.setOnClickListener(v -> showJoinByCodeDialog());
-        }
-
-        if (room204Row != null) {
-            room204Row.setOnClickListener(v -> launchRoomWithCode("204891"));
-        }
-
-        if (btnAllRooms != null) {
-            btnAllRooms.setOnClickListener(v -> showJoinByCodeDialog());
+            btnJoinByCode.setOnClickListener(v -> showOnlineOptionsDialog());
         }
 
         if (navHome != null) {
             navHome.setOnClickListener(v -> finish());
         }
-
-        if (navRating != null) {
-            navRating.setOnClickListener(v -> {
-                finish();
-            });
-        }
     }
 
-    private void createNewRoomAndLaunch() {
-        String randomCode = String.format(Locale.US, "%06d", new Random().nextInt(1000000));
-        launchRoomWithCode(randomCode);
+    private void showOnlineOptionsDialog() {
+        String[] options = {"✨ Янги хона яратиш", "🔑 Код киритиб қўшилиш"};
+        new AlertDialog.Builder(this)
+                .setTitle("🌐 Онлайн Мультиплеер")
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        String randomCode = String.format(Locale.US, "%06d", new Random().nextInt(1000000));
+                        launchRoomWithCode(randomCode);
+                    } else {
+                        showJoinByCodeDialog();
+                    }
+                })
+                .setNegativeButton("Бекор қилиш", null)
+                .show();
     }
 
     private void launchRoomWithCode(String roomCode) {

@@ -337,17 +337,32 @@ public class GameActivity extends AppCompatActivity {
                 }
             }
 
-            // Sync opponent card counts
+            // Sync opponent card counts robustly
             for (int i = 0; i < players.size(); i++) {
                 PlayerState opponent = players.get(i);
                 if (!opponent.uid.equals(myUid)) {
-                    DataSnapshot countSnap = matchSnapshot.child("players").child(opponent.uid).child("cardCount");
-                    if (countSnap.exists() && countSnap.getValue() != null) {
+                    DataSnapshot oppSnap = matchSnapshot.child("players").child(opponent.uid);
+                    int c = 0;
+                    if (oppSnap.hasChild("cardCount") && oppSnap.child("cardCount").getValue() != null) {
                         try {
-                            int c = Integer.parseInt(countSnap.getValue().toString());
-                            opponent.hand.clear();
-                            for (int k = 0; k < c; k++) opponent.hand.add(new CardItem("6", "♠", false, 6));
+                            c = Integer.parseInt(oppSnap.child("cardCount").getValue().toString());
                         } catch (Exception ignored) {}
+                    } else if (oppSnap.hasChild("handSerialized") && oppSnap.child("handSerialized").getValue() != null) {
+                        String hStr = oppSnap.child("handSerialized").getValue().toString();
+                        if (hStr != null && !hStr.trim().isEmpty()) {
+                            c = hStr.split(";").length;
+                        }
+                    }
+
+                    if (c <= 0 && !opponent.hand.isEmpty()) {
+                        c = opponent.hand.size();
+                    } else if (c <= 0 && opponent.hand.isEmpty()) {
+                        c = 5;
+                    }
+
+                    opponent.hand.clear();
+                    for (int k = 0; k < c; k++) {
+                        opponent.hand.add(new CardItem("6", "♠", false, 6));
                     }
                 }
             }
@@ -680,12 +695,35 @@ public class GameActivity extends AppCompatActivity {
 
         if ("7".equals(card.rank)) {
             pendingDrawPenalty += 2;
-            Toast.makeText(this, players.get(playerIdx).name + " 7 ташлади! (+2 жарима ғарамланди)", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, players.get(playerIdx).name + " 7 ташлади! (Жарима: +" + pendingDrawPenalty + " та карта)", Toast.LENGTH_SHORT).show();
             advanceTurn(1);
         } else if ("6".equals(card.rank)) {
             int prevIdx = (playerIdx + playerCount - 1) % playerCount;
-            drawCardsForPlayer(prevIdx, 1);
-            Toast.makeText(this, players.get(playerIdx).name + " 6 ташлади! " + players.get(prevIdx).name + " 1 та карта олади", Toast.LENGTH_SHORT).show();
+            PlayerState prevPlayer = players.get(prevIdx);
+
+            if (deck.isEmpty()) {
+                recycleDiscardPileIntoDeck();
+            }
+            CardItem drawnCard = deck.isEmpty() ? null : deck.remove(0);
+
+            if (isOnlineMode) {
+                int myIdx = getMyPlayerIndex();
+                if (prevIdx == myIdx) {
+                    if (drawnCard != null) players.get(myIdx).hand.add(drawnCard);
+                    fbManager.pushMyOnlineHand(roomCode, serializeCardList(players.get(myIdx).hand), players.get(myIdx).hand.size());
+                } else {
+                    if (drawnCard != null) {
+                        fbManager.addCardToPlayerHand(roomCode, prevPlayer.uid, drawnCard.serialize());
+                        prevPlayer.hand.add(new CardItem("6", "♠", false, 6));
+                    }
+                }
+            } else {
+                if (drawnCard != null) {
+                    prevPlayer.hand.add(drawnCard);
+                }
+            }
+
+            Toast.makeText(this, players.get(playerIdx).name + " 6 ташлади! " + prevPlayer.name + " 1 та карта олади", Toast.LENGTH_SHORT).show();
             advanceTurn(1);
         } else if ("A".equals(card.rank)) {
             int nextIdx = (playerIdx + 1) % playerCount;
@@ -740,6 +778,7 @@ public class GameActivity extends AppCompatActivity {
 
         int playerCount = Math.max(1, players.size());
         currentTurn = (currentTurn + steps) % playerCount;
+
         if (!players.isEmpty() && currentTurn < players.size()) {
             currentTurnUid = players.get(currentTurn).uid;
         }
@@ -751,15 +790,20 @@ public class GameActivity extends AppCompatActivity {
         renderUI();
         resetTurnTimer();
 
-        if (!isOnlineMode && currentTurn != 0) {
+        int myIdx = getMyPlayerIndex();
+        if (!isOnlineMode && currentTurn != myIdx && currentTurn < players.size() && players.get(currentTurn).isBot) {
             botHandler.postDelayed(this::processBotTurn, 1200);
         }
     }
 
     private void processBotTurn() {
-        if (isFinishing() || isDestroyed() || currentTurn == 0 || isOnlineMode) return;
+        if (isFinishing() || isDestroyed() || isOnlineMode) return;
+
+        int myIdx = getMyPlayerIndex();
+        if (currentTurn == myIdx || currentTurn >= players.size()) return;
 
         PlayerState bot = players.get(currentTurn);
+
         if (bot.hand.isEmpty()) {
             onRoundFinished(currentTurn, null);
             return;
@@ -790,8 +834,8 @@ public class GameActivity extends AppCompatActivity {
                     bot.hand.remove(bot.hand.size() - 1);
                     executePlayCardEffects(currentTurn, drawn);
                 } else {
-                    renderUI();
-                    botHandler.postDelayed(this::processBotTurn, 800);
+                    mustCoverEight = false;
+                    advanceTurn(1);
                 }
             } else {
                 drawCardsForPlayer(currentTurn, 1);
@@ -938,7 +982,10 @@ public class GameActivity extends AppCompatActivity {
                 boolean isP1Turn = currentTurn == 1;
                 String prefix = (dealerIndex == 1 ? "🎴 " : "") + (isP1Turn ? "🎯 " : "");
                 tvTopOpponentName.setText(prefix + p1.name);
-                if (tvTopOpponentCardCount != null) tvTopOpponentCardCount.setText("🃏 " + p1.hand.size() + " та");
+                if (tvTopOpponentCardCount != null) {
+                    tvTopOpponentCardCount.setVisibility(View.VISIBLE);
+                    tvTopOpponentCardCount.setText("🃏 " + p1.hand.size() + " та карта");
+                }
                 if (tvTopOpponentAvatar != null) tvTopOpponentAvatar.setText(isP1Turn ? "🎯" : p1.initials);
             }
             if (total > 2 && tvLeftOpponentName != null) {
@@ -946,7 +993,10 @@ public class GameActivity extends AppCompatActivity {
                 boolean isP2Turn = currentTurn == 2;
                 String prefix = (dealerIndex == 2 ? "🎴 " : "") + (isP2Turn ? "🎯 " : "");
                 tvLeftOpponentName.setText(prefix + p2.name);
-                if (tvLeftOpponentCardCount != null) tvLeftOpponentCardCount.setText("🃏 " + p2.hand.size() + " та");
+                if (tvLeftOpponentCardCount != null) {
+                    tvLeftOpponentCardCount.setVisibility(View.VISIBLE);
+                    tvLeftOpponentCardCount.setText("🃏 " + p2.hand.size() + " та карта");
+                }
                 if (tvLeftOpponentAvatar != null) tvLeftOpponentAvatar.setText(isP2Turn ? "🎯" : p2.initials);
             }
             if (total > 3 && tvRightOpponentName != null) {
@@ -954,7 +1004,10 @@ public class GameActivity extends AppCompatActivity {
                 boolean isP3Turn = currentTurn == 3;
                 String prefix = (dealerIndex == 3 ? "🎴 " : "") + (isP3Turn ? "🎯 " : "");
                 tvRightOpponentName.setText(prefix + p3.name);
-                if (tvRightOpponentCardCount != null) tvRightOpponentCardCount.setText("🃏 " + p3.hand.size() + " та");
+                if (tvRightOpponentCardCount != null) {
+                    tvRightOpponentCardCount.setVisibility(View.VISIBLE);
+                    tvRightOpponentCardCount.setText("🃏 " + p3.hand.size() + " та карта");
+                }
                 if (tvRightOpponentAvatar != null) tvRightOpponentAvatar.setText(isP3Turn ? "🎯" : p3.initials);
             }
         } else {
@@ -979,7 +1032,10 @@ public class GameActivity extends AppCompatActivity {
                     boolean isTurn = pTop.uid.equals(currentTurnUid);
                     String prefix = (dealerIndex == topIdx ? "🎴 " : "") + (isTurn ? "🎯 " : "");
                     tvTopOpponentName.setText(prefix + pTop.name);
-                    if (tvTopOpponentCardCount != null) tvTopOpponentCardCount.setText("🃏 " + pTop.hand.size() + " та");
+                    if (tvTopOpponentCardCount != null) {
+                        tvTopOpponentCardCount.setVisibility(View.VISIBLE);
+                        tvTopOpponentCardCount.setText("🃏 " + pTop.hand.size() + " та карта");
+                    }
                     if (tvTopOpponentAvatar != null) tvTopOpponentAvatar.setText(isTurn ? "🎯" : pTop.initials);
                 } else {
                     topOpponent.setVisibility(View.GONE);
@@ -993,7 +1049,10 @@ public class GameActivity extends AppCompatActivity {
                     boolean isTurn = pLeft.uid.equals(currentTurnUid);
                     String prefix = (dealerIndex == leftIdx ? "🎴 " : "") + (isTurn ? "🎯 " : "");
                     tvLeftOpponentName.setText(prefix + pLeft.name);
-                    if (tvLeftOpponentCardCount != null) tvLeftOpponentCardCount.setText("🃏 " + pLeft.hand.size() + " та");
+                    if (tvLeftOpponentCardCount != null) {
+                        tvLeftOpponentCardCount.setVisibility(View.VISIBLE);
+                        tvLeftOpponentCardCount.setText("🃏 " + pLeft.hand.size() + " та карта");
+                    }
                     if (tvLeftOpponentAvatar != null) tvLeftOpponentAvatar.setText(isTurn ? "🎯" : pLeft.initials);
                 } else {
                     leftOpponent.setVisibility(View.GONE);
@@ -1007,7 +1066,10 @@ public class GameActivity extends AppCompatActivity {
                     boolean isTurn = pRight.uid.equals(currentTurnUid);
                     String prefix = (dealerIndex == rightIdx ? "🎴 " : "") + (isTurn ? "🎯 " : "");
                     tvRightOpponentName.setText(prefix + pRight.name);
-                    if (tvRightOpponentCardCount != null) tvRightOpponentCardCount.setText("🃏 " + pRight.hand.size() + " та");
+                    if (tvRightOpponentCardCount != null) {
+                        tvRightOpponentCardCount.setVisibility(View.VISIBLE);
+                        tvRightOpponentCardCount.setText("🃏 " + pRight.hand.size() + " та карта");
+                    }
                     if (tvRightOpponentAvatar != null) tvRightOpponentAvatar.setText(isTurn ? "🎯" : pRight.initials);
                 } else {
                     rightOpponent.setVisibility(View.GONE);
