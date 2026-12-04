@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="screen_padding">18dp</dimen>
+    <dimen name="panel_radius">20dp</dimen>
+    <dimen name="small_radius">14dp</dimen>
+    <dimen name="button_height">54dp</dimen>
+    <dimen name="avatar_size">44dp</dimen>
+    <dimen name="playing_card_width">58dp</dimen>
+    <dimen name="playing_card_height">82dp</dimen>
+</resources>

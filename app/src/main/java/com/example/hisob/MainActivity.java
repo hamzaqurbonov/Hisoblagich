@@ -36,7 +36,7 @@ public class MainActivity extends AppCompatActivity {
     private FirebaseManager fbManager;
     private ValueEventListener firebaseGameListener;
 
-    private View btnClear, btnname, btnSwitchTeam, delete_all, btnClaimScorekeeper;
+    private View btnClear, btnname, btnSwitchTeam, delete_all, btnClaimScorekeeper, btnOnlineGame;
     private TextView tvHeaderTitle, tvTeamInfo;
     private TextView tvScorekeeperStatus;
     private SwipeRefreshLayout swipeRefreshLayout;
@@ -79,6 +79,7 @@ public class MainActivity extends AppCompatActivity {
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle);
         tvTeamInfo = findViewById(R.id.tvTeamInfo);
         btnSwitchTeam = findViewById(R.id.btnSwitchTeam);
+        btnOnlineGame = findViewById(R.id.btnOnlineGame);
 
         tvScorekeeperStatus = findViewById(R.id.tvScorekeeperStatus);
         btnClaimScorekeeper = findViewById(R.id.btnClaimScorekeeper);
@@ -103,6 +104,13 @@ public class MainActivity extends AppCompatActivity {
         setupBottomNavigation();
 
         btnSwitchTeam.setOnClickListener(v -> showTeamManagerDialog());
+
+        if (btnOnlineGame != null) {
+            btnOnlineGame.setOnClickListener(v -> {
+                Intent intent = new Intent(MainActivity.this, PlayMainActivity.class);
+                startActivity(intent);
+            });
+        }
 
         if (swipeRefreshLayout != null) {
             swipeRefreshLayout.setOnRefreshListener(() -> {
@@ -681,10 +689,10 @@ public class MainActivity extends AppCompatActivity {
                         // Admin Delete (Full Firebase Delete)
                         new AlertDialog.Builder(MainActivity.this)
                                 .setTitle("⚠️ Жамоани Бутунлай Ўчириш")
-                                .setMessage("Сиз \"" + teamItem.name + "\" жамоаси АДМИНИСИЗ! Жамоани ўчирсангиз, сизнинг ва БАРЧА аъзоларнинг қурилмаларидан БУТУНЛАЙ ЎЧИРИЛАДИ.\n\nДавом этайликми?")
-                                .setPositiveButton("Ҳа, Гуруҳни бутунлай ўчириш", (d, which) -> {
+                                .setMessage("Сиз \"" + teamItem.name + "\" жамоаси АДМИНИСИЗ! Жамоани ўчирсангиз, у Firebase базасидан, сизнинг ва БАРЧА аъзоларнинг қурилмаларидан БУТУНЛАЙ ЎЧИРИЛАДИ.\n\nДавом этайликми?")
+                                .setPositiveButton("Ҳа, Firebaseдан ўчириш", (d, which) -> {
                                     fbManager.deleteEntireTeamFromFirebase(teamItem.code);
-                                    Toast.makeText(MainActivity.this, teamItem.name + " жамоаси бутунлай ўчирилди!", Toast.LENGTH_SHORT).show();
+                                    Toast.makeText(MainActivity.this, teamItem.name + " жамоаси Firebaseдан бутунлай ўчирилди!", Toast.LENGTH_SHORT).show();
 
                                     List<FirebaseManager.SavedTeamItem> updatedSaved = fbManager.getSavedTeamsList();
                                     if (updatedSaved.isEmpty()) {

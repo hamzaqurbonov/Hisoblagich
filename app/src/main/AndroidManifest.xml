@@ -23,6 +23,22 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".PlayMainActivity"
+            android:exported="false"
+            android:label="108 Online"/>
+        <activity
+            android:name=".RoomActivity"
+            android:exported="false"
+            android:label="Хона"/>
+        <activity
+            android:name=".GameActivity"
+            android:exported="false"
+            android:label="108 Ўйини"/>
+        <activity
+            android:name=".ResultActivity"
+            android:exported="false"
+            android:label="Ўйин Натижаси"/>
+        <activity
             android:name=".StatisticsActivity"
             android:exported="false"
             android:label="Статистика"/>

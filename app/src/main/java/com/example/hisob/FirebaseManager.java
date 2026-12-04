@@ -84,6 +84,20 @@ public class FirebaseManager {
         void onScorekeeperChanged(String uid, String name);
     }
 
+    public interface OnOnlineRoomListener {
+        void onRoomDataChanged(DataSnapshot roomSnapshot);
+    }
+
+    public interface OnOnlineRoomCreatedListener {
+        void onSuccess(String roomCode);
+        void onError(String message);
+    }
+
+    public interface OnOnlineRoomJoinedListener {
+        void onSuccess(String roomCode);
+        void onError(String message);
+    }
+
     private FirebaseManager(Context context) {
         this.context = context.getApplicationContext();
         try {
@@ -163,7 +177,7 @@ public class FirebaseManager {
 
     public String getUserName() {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        return prefs.getString(KEY_USER_NAME, "");
+        return prefs.getString(KEY_USER_NAME, "Иномжон");
     }
 
     // --- Scorekeeper Sync ---
@@ -294,6 +308,219 @@ public class FirebaseManager {
             sb.append(item.code).append("::").append(item.name).append("::").append(item.createdBy);
         }
         return sb.toString();
+    }
+
+    // --- REALTIME ONLINE MULTIPLAYER ROOMS (REAL HUMAN PLAYERS ONLY, NO BOTS) ---
+
+    public void createOnlineRoom(String roomCode, String hostName, OnOnlineRoomCreatedListener listener) {
+        ensureAuth();
+        String myUid = getCurrentUserId();
+        DatabaseReference roomRef = mDatabase.child("online_rooms").child(roomCode);
+
+        Map<String, Object> roomData = new HashMap<>();
+        roomData.put("code", roomCode);
+        roomData.put("hostUid", myUid);
+        roomData.put("hostName", hostName);
+        roomData.put("status", "waiting");
+        roomData.put("createdAt", System.currentTimeMillis());
+
+        roomRef.setValue(roomData).addOnCompleteListener(task -> {
+            if (task.isSuccessful()) {
+                Map<String, Object> playerMap = new HashMap<>();
+                playerMap.put("name", hostName);
+                playerMap.put("uid", myUid);
+                playerMap.put("isHost", true);
+                playerMap.put("isReady", true);
+                playerMap.put("seatIndex", 0);
+
+                roomRef.child("players").child(myUid).setValue(playerMap);
+                listener.onSuccess(roomCode);
+            } else {
+                listener.onError(task.getException() != null ? task.getException().getMessage() : "Хона яратишда хатолик");
+            }
+        });
+    }
+
+    public void joinOnlineRoom(String roomCode, String playerName, OnOnlineRoomJoinedListener listener) {
+        ensureAuth();
+        String myUid = getCurrentUserId();
+        DatabaseReference roomRef = mDatabase.child("online_rooms").child(roomCode);
+
+        roomRef.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                if (snapshot.exists()) {
+                    DataSnapshot playersSnap = snapshot.child("players");
+                    if (playersSnap.hasChild(myUid)) {
+                        listener.onSuccess(roomCode);
+                        return;
+                    }
+
+                    long count = playersSnap.getChildrenCount();
+                    if (count >= 4) {
+                        listener.onError("Хонада бўш жой қолмади! (Максимум 4 та)");
+                        return;
+                    }
+
+                    int seatIndex = (int) count;
+                    Map<String, Object> playerMap = new HashMap<>();
+                    playerMap.put("name", playerName);
+                    playerMap.put("uid", myUid);
+                    playerMap.put("isHost", false);
+                    playerMap.put("isReady", false);
+                    playerMap.put("seatIndex", seatIndex);
+
+                    roomRef.child("players").child(myUid).setValue(playerMap).addOnCompleteListener(t -> {
+                        if (t.isSuccessful()) {
+                            listener.onSuccess(roomCode);
+                        } else {
+                            listener.onError("Хонага қўшилишда хатолик");
+                        }
+                    });
+                } else {
+                    listener.onError("Хона коди топилмади: " + roomCode);
+                }
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {
+                listener.onError(error.getMessage());
+            }
+        });
+    }
+
+    public ValueEventListener listenToOnlineRoom(String roomCode, OnOnlineRoomListener listener) {
+        if (roomCode == null || roomCode.isEmpty()) return null;
+        DatabaseReference roomRef = mDatabase.child("online_rooms").child(roomCode);
+        roomRef.keepSynced(true);
+
+        ValueEventListener valListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                listener.onRoomDataChanged(snapshot);
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        };
+
+        roomRef.addValueEventListener(valListener);
+        return valListener;
+    }
+
+    public void removeOnlineRoomListener(String roomCode, ValueEventListener listener) {
+        if (roomCode != null && !roomCode.isEmpty() && listener != null) {
+            mDatabase.child("online_rooms").child(roomCode).removeEventListener(listener);
+        }
+    }
+
+    public void setPlayerReadyStatus(String roomCode, boolean isReady) {
+        if (roomCode == null || roomCode.isEmpty()) return;
+        String myUid = getCurrentUserId();
+        mDatabase.child("online_rooms").child(roomCode).child("players").child(myUid).child("isReady").setValue(isReady);
+    }
+
+    public void startOnlineGame(String roomCode) {
+        if (roomCode == null || roomCode.isEmpty()) return;
+        mDatabase.child("online_rooms").child(roomCode).child("status").setValue("playing");
+    }
+
+    public void leaveOnlineRoom(String roomCode, String playerName) {
+        if (roomCode == null || roomCode.isEmpty()) return;
+        String myUid = getCurrentUserId();
+        DatabaseReference roomRef = mDatabase.child("online_rooms").child(roomCode);
+
+        roomRef.child("players").child(myUid).removeValue();
+        roomRef.child("players").addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                if (!snapshot.exists() || snapshot.getChildrenCount() == 0) {
+                    roomRef.removeValue();
+                }
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        });
+    }
+
+    public void closeOnlineRoomByHost(String roomCode) {
+        if (roomCode == null || roomCode.isEmpty()) return;
+        DatabaseReference roomRef = mDatabase.child("online_rooms").child(roomCode);
+        roomRef.child("status").setValue("closed");
+        roomRef.removeValue();
+    }
+
+    public void pushOnlineMatchState(String roomCode, Map<String, Object> matchState) {
+        if (roomCode == null || roomCode.isEmpty()) return;
+        mDatabase.child("online_rooms").child(roomCode).child("activeMatch").setValue(matchState);
+    }
+
+    public void updateOnlineMatchState(String roomCode, Map<String, Object> updates) {
+        if (roomCode == null || roomCode.isEmpty() || updates == null || updates.isEmpty()) return;
+        mDatabase.child("online_rooms").child(roomCode).child("activeMatch").updateChildren(updates);
+    }
+
+    public void pushMyOnlineHand(String roomCode, String handSerialized, int cardCount) {
+        if (roomCode == null || roomCode.isEmpty()) return;
+        String myUid = getCurrentUserId();
+        pushPlayerHandByUid(roomCode, myUid, handSerialized, cardCount);
+    }
+
+    public void pushPlayerHandByUid(String roomCode, String targetUid, String handSerialized, int cardCount) {
+        if (roomCode == null || roomCode.isEmpty() || targetUid == null || targetUid.isEmpty()) return;
+        DatabaseReference pRef = mDatabase.child("online_rooms").child(roomCode).child("activeMatch").child("players").child(targetUid);
+        Map<String, Object> pMap = new HashMap<>();
+        pMap.put("handSerialized", handSerialized != null ? handSerialized : "");
+        pMap.put("cardCount", cardCount);
+        pRef.updateChildren(pMap);
+    }
+
+    public void addCardToPlayerHand(String roomCode, String targetUid, String cardSerialized) {
+        if (roomCode == null || roomCode.isEmpty() || targetUid == null || targetUid.isEmpty() || cardSerialized == null) return;
+        DatabaseReference pRef = mDatabase.child("online_rooms").child(roomCode).child("activeMatch").child("players").child(targetUid);
+        pRef.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                if (!snapshot.exists()) return;
+                String handStr = snapshot.child("handSerialized").getValue(String.class);
+                if (handStr == null || handStr.trim().isEmpty()) {
+                    handStr = cardSerialized;
+                } else {
+                    handStr = handStr + ";" + cardSerialized;
+                }
+                int newCount = 0;
+                if (!handStr.isEmpty()) {
+                    newCount = handStr.split(";").length;
+                }
+                Map<String, Object> updates = new HashMap<>();
+                updates.put("handSerialized", handStr);
+                updates.put("cardCount", newCount);
+                pRef.updateChildren(updates);
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        });
+    }
+
+    public ValueEventListener listenToOnlineMatchState(String roomCode, OnOnlineRoomListener listener) {
+        if (roomCode == null || roomCode.isEmpty()) return null;
+        DatabaseReference matchRef = mDatabase.child("online_rooms").child(roomCode).child("activeMatch");
+        matchRef.keepSynced(true);
+
+        ValueEventListener valListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                listener.onRoomDataChanged(snapshot);
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        };
+
+        matchRef.addValueEventListener(valListener);
+        return valListener;
     }
 
     // --- Team Operations ---
